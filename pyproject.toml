@@ -47,6 +47,12 @@ dev = [
     "mypy>=1.0",
     "openai>=1.0",
 ]
+pgvector = [
+    "psycopg[binary]>=3.1",
+]
+milvus = [
+    "pymilvus>=2.4",
+]
 
 [project.scripts]
 mcp-server = "src.mcp_server.server:main"

@@ -269,18 +269,18 @@ class QueryKnowledgeHubTool:
                 "cold_start": _init_elapsed > 500,  # >500ms 视为冷启动
             }, elapsed_ms=_init_elapsed)
 
-            # 执行混合搜索（阻塞：embedding API + 数据库查询）
+            # 步骤1: 执行混合搜索（阻塞：embedding API + 数据库查询）
             results = await asyncio.to_thread(
                 self._perform_search, query, effective_top_k, trace,
             )
             
-            # 若启用则应用重排序（可能调用 LLM API）
+            # 步骤2: 若启用则应用重排序（可能调用 LLM API）
             if self.config.enable_rerank and results:
                 results = await asyncio.to_thread(
                     self._apply_rerank, query, results, effective_top_k, trace,
                 )
             
-            # 构建响应
+            # 步骤3: 构建响应
             response = self._response_builder.build(
                 results=results,
                 query=query,

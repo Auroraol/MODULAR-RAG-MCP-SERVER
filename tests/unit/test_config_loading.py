@@ -97,6 +97,39 @@ def test_retrieval_switches_read_from_config(tmp_path: Path) -> None:
     assert settings.retrieval.enable_sparse is True  # 未写 -> 默认 True
 
 
+def test_pgvector_settings_read_from_config(tmp_path: Path) -> None:
+    config = _VALID_CONFIG.replace(
+        "collection_name: knowledge_hub",
+        "collection_name: knowledge_hub\n"
+        "      connection_string: postgresql://user:pass@localhost:5432/rag\n"
+        "      table_name: rag_chunks",
+    )
+    settings_path = tmp_path / "settings.yaml"
+    _write_yaml(settings_path, config)
+
+    settings = load_settings(settings_path)
+
+    assert settings.vector_store.connection_string == "postgresql://user:pass@localhost:5432/rag"
+    assert settings.vector_store.table_name == "rag_chunks"
+
+
+def test_vector_store_path_fields_optional(tmp_path: Path) -> None:
+    config = _VALID_CONFIG.replace(
+        "      persist_directory: ./data/db/chroma\n"
+        "      collection_name: knowledge_hub\n",
+        "",
+    )
+    settings_path = tmp_path / "settings.yaml"
+    _write_yaml(settings_path, config)
+
+    settings = load_settings(settings_path)
+
+    assert settings.vector_store.persist_directory == "./data/db/chroma"
+    assert settings.vector_store.collection_name == "knowledge_hub"
+    assert settings.vector_store.table_name == "rag_chunks"
+    assert settings.vector_store.connection_string is None
+
+
 def test_missing_required_field_raises_error(tmp_path: Path) -> None:
     config = """
     llm:

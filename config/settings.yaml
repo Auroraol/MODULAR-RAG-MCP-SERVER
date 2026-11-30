@@ -50,9 +50,15 @@ vision_llm:
 # Vector Store 配置
 # =============================================================================
 vector_store:
-  provider: "chroma"  # 可选项: chroma, qdrant, pinecone
-  persist_directory: "./data/db/chroma"
+  provider: "chroma"  # 可选项: chroma, pgvector, milvus
+  persist_directory: "./data/db/chroma"   # chroma 专用；pgvector/milvus 忽略
   collection_name: "knowledge_hub"
+  # pgvector 专用（provider=pgvector 时启用，需先 pip install "psycopg[binary]>=3.1"）
+  # connection_string: "postgresql://user:pass@localhost:5432/ragdb"
+  # table_name: "rag_chunks"   # 物理表名，首次使用时自动建表/建 HNSW 索引
+  # milvus 专用（provider=milvus 时启用，需先 pip install "pymilvus>=2.4"）
+  # connection_string: "http://localhost:19530"
+  # token: "username:password"   # Zilliz Cloud 或开启了鉴权的实例
 
 # =============================================================================
 # 检索配置
@@ -68,7 +74,7 @@ retrieval:
   metadata_filter_post: true # 融合后按 metadata 过滤
 
 # =============================================================================
-# Rerank 配置
+# Rerank 重排序配置
 # =============================================================================
 rerank:
   enabled: false
