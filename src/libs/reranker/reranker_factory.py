@@ -84,10 +84,13 @@ class RerankerFactory:
             cls.register_provider("cross_encoder", CrossEncoderReranker)
         
         try:
+            # 获取 rerank 配置
             rerank_settings = settings.rerank
+            # 获取 rerank 配置中的 provider 名称
             if rerank_settings is None:
                 raise AttributeError("settings.rerank is None")
             provider_name = rerank_settings.provider.lower()
+            # 获取 rerank 配置中的 enabled 标志
             enabled = bool(rerank_settings.enabled)
         except AttributeError as e:
             raise ValueError(
@@ -107,6 +110,7 @@ class RerankerFactory:
             )
         
         try:
+            # 尝试实例化 provider
             return provider_class(settings=settings, **override_kwargs)
         except Exception as e:
             raise RuntimeError(
