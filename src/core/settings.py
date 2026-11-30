@@ -90,6 +90,13 @@ def _optional_bool(
     return _require_bool(data, key, path)
 
 
+def _optional_str(data: Dict[str, Any], key: str, path: str, default: str) -> str:
+    """可选字符串字段：缺失时使用默认值，存在时仍做严格类型校验。"""
+    if data.get(key) is None:
+        return default
+    return _require_str(data, key, path)
+
+
 def _require_list(data: Dict[str, Any], key: str, path: str) -> List[Any]:
     value = _require_value(data, key, path)
     if not isinstance(value, list):
@@ -129,8 +136,12 @@ class EmbeddingSettings:
 @dataclass(frozen=True)
 class VectorStoreSettings:
     provider: str
-    persist_directory: str
-    collection_name: str
+    persist_directory: str = "./data/db/chroma"  # chroma 专用，pgvector 忽略
+    collection_name: str = "knowledge_hub"
+    # pgvector / milvus 专用可选字段
+    connection_string: Optional[str] = None
+    table_name: str = "rag_chunks"  # pgvector 物理表名
+    token: Optional[str] = None  # milvus 鉴权
 
 
 @dataclass(frozen=True)
@@ -268,8 +279,17 @@ class Settings:
             ),
             vector_store=VectorStoreSettings(
                 provider=_require_str(vector_store, "provider", "vector_store"),
-                persist_directory=_require_str(vector_store, "persist_directory", "vector_store"),
-                collection_name=_require_str(vector_store, "collection_name", "vector_store"),
+                persist_directory=_optional_str(
+                    vector_store, "persist_directory", "vector_store", "./data/db/chroma"
+                ),
+                collection_name=_optional_str(
+                    vector_store, "collection_name", "vector_store", "knowledge_hub"
+                ),
+                connection_string=vector_store.get("connection_string"),
+                table_name=_optional_str(
+                    vector_store, "table_name", "vector_store", "rag_chunks"
+                ),
+                token=vector_store.get("token"),
             ),
             retrieval=RetrievalSettings(
                 dense_top_k=_require_int(retrieval, "dense_top_k", "retrieval"),

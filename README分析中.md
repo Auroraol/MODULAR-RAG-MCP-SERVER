@@ -1896,13 +1896,4 @@ LIMIT 10;                                  -- n_results
 
 
 
-```
-CREATE TABLE embeddings (
-    id INTEGER PRIMARY KEY,
-    segment_id TEXT, embedding_id TEXT, seq_id BLOB, created_at TIMESTAMP
-);
-CREATE TABLE embedding_metadata (
-    id INTEGER, key TEXT, string_value TEXT,
-    int_value INTEGER, float_value REAL, bool_value INTEGER
-);
-```
+## **pgvector** 补充

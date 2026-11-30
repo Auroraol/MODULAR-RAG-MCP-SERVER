@@ -253,6 +253,7 @@ class HybridSearch:
 
         # 合并过滤条件
         # 将显式过滤条件与查询提取的过滤条件合并
+        # merged_filters 的来源是：查询串里解析出的 key:value + 显式 filters 参数（显式优先）
         merged_filters = self._merge_filters(processed_query.filters, filters)
 
         # 步骤 2：执行检索
@@ -292,7 +293,8 @@ class HybridSearch:
                 trace=trace,
             )
 
-        # 步骤 5：应用融合后的元数据过滤（如有）
+        # 步骤 5：应用融合后的元数据过滤
+        # 要一个与_run_retrievals后关的最终检查：不管走的是双路、单路还是降级，返回给调用方的每条结果都必须满足 filters。
         if merged_filters and self.config.metadata_filter_post:
             fused_results = self._apply_metadata_filters(fused_results, merged_filters)
 
@@ -615,8 +617,8 @@ class HybridSearch:
         if not ranking_lists:
             return []
 
+        # 仅有一个检索来源，则无需融合
         if len(ranking_lists) == 1:
-            # 仅有一个来源，无需融合
             return ranking_lists[0][:top_k]
 
         _t0 = time.monotonic()
