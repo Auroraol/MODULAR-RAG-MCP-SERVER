@@ -1,9 +1,4 @@
-# 项目架构与 Setup Skill 分析
-
-> 本文档为 README 的分析补充材料：
-> - 第一部分（第 1–5 节）取自 `DEV_SPEC.md` 第 5.1 节「整体架构图」，整理为 ASCII 与 Mermaid 两种形式；
-> - 第二部分（第 6 节）剖析 README「一键配置（Setup Skill）」背后的实现机制；
-> - 第三部分（第 7 节）是**在本机实际跑一遍**的结果记录，包含可直接复制的命令与踩到的坑。
+# 项目架构分析
 
 ## 目录
 
@@ -203,73 +198,11 @@ flowchart TB
 4. **可观测贯穿全链路**：Core 层每个阶段通过 `TraceContext.record_stage()` 打点，最终由 `TraceCollector` 落盘为 JSON Lines，供 Dashboard 与评估模块消费。
 5. **多模态闭环**：Ingestion 阶段用 Vision LLM 生成图片描述并写入 `metadata.image_captions`，检索阶段命中后由 `ResponseBuilder` 组装为 `ImageContent`（Base64）返回。
 
-
-
-
-
-```mermaid
-flowchart TB
-    subgraph OFFLINE["🛠 离线索引阶段 (Offline Indexing)"]
-        DS["数据源<br/>PDF / 网页 / DB"] --> DP["文档解析与清洗<br/>OCR / 去重 / 版面还原"]
-        DP --> CK["切块 Chunking<br/>500–800 token<br/>重叠 10%–15%"]
-        CK --> TR["Transform 层（逐块处理）<br/>ChunkRefiner 清洗<br/>MetadataEnricher 标题/摘要/标签<br/>ImageCaptioner 图片→文字描述"]
-        TR --> EM["向量化 Embedding<br/>DenseEncoder + SparseEncoder<br/>查询/文档须同一模型"]
-        EM --> VDB[("向量库 + 元数据<br/>Chroma / Milvus / Qdrant")]
-    end
-
-    subgraph ROUTER["🧭 意图路由与改写层（Agent 编排）"]
-        IQ["用户查询"] --> INT["意图识别<br/>intent_node.py<br/>FAQ / 知识问答 / 追问 / 问候"]
-        INT --> RT["意图路由<br/>router.py<br/>选择检索策略或直答"]
-        RT -->|"需要检索"| RW["查询改写<br/>改写 / HyDE / 子查询扩展"]
-        RT -->|"FAQ / 问候 / 直答"| DA["直接回答<br/>不走向量检索"]
-        RT -->|"转人工 / 兜底"| HB["兜底处理"]
-        RW --> Q
-    end
-
-    subgraph ONLINE["⚡ 在线查询阶段 (Online Serving)"]
-        Q["改写后的查询"] --> S1["步骤1 处理查询<br/>query_processor.py<br/>关键词提取 + 同义词 + 过滤器解析"]
-        S1 --> S2D["步骤2a 稠密检索<br/>dense_retriever.py<br/>Embedding → Chroma 向量检索"]
-        S1 --> S2S["步骤2b 稀疏检索<br/>sparse_retriever.py<br/>BM25 关键词检索"]
-        S2D --> S3["步骤3 降级处理<br/>某路失败就用另一路"]
-        S2S --> S3
-        S3 --> S4["步骤4 融合<br/>fusion.py<br/>RRF 倒数排名融合"]
-        S4 --> CR["粗排 Coarse Rank（可选）<br/>轻量模型快速筛选<br/>Top-100 → 30"]
-        CR --> RR["重排序 Rerank<br/>Cross-Encoder 精排<br/>Query-Chunk 深度交叉打分"]
-        RR --> S5["步骤5 元数据过滤<br/>metadata filter"]
-        S5 --> S6["步骤6 Top-K 截断<br/>取 Top 3–8"]
-        S6 --> PB["Prompt 组装"]
-        PB --> LLM["LLM 生成<br/>带 citations"]
-    end
-
-    VDB -. "向量检索命中" .-> S2D
-    VDB -. "BM25 命中" .-> S2S
-
-    subgraph SUPPORT["🔧 贯穿支撑体系"]
-        EV["评估<br/>召回/精度/忠实度/延迟"]
-        OB["可观测性<br/>Trace / 耗时 / 坏例"]
-        KU["知识更新<br/>增量 / 全量 / 失效"]
-    end
-
-    ONLINE -.-> SUPPORT
-    OFFLINE -.-> SUPPORT
-
-    style OFFLINE fill:#e8f4fd,stroke:#3b82f6
-    style ONLINE fill:#fef3e2,stroke:#f59e0b
-    style SUPPORT fill:#f0fdf4,stroke:#22c55e
-    style TR fill:#fff7ed,stroke:#f97316,stroke-dasharray: 5 3
-    style ROUTER fill:#f5f3ff,stroke:#8b5cf6
-    style CR fill:#f1f5f9,stroke:#94a3b8,stroke-dasharray: 5 3
-    style RR fill:#fff7ed,stroke:#f97316
-```
-
-
-
 ## 四、在线检索-链路时序
 
 ```mermaid
 flowchart TB
     subgraph OFFLINE["🛠 离线索引阶段 (Offline Indexing)"]
-        direction LR
         DS["数据源<br/>PDF / 网页 / DB"] --> DP["文档解析与清洗<br/>OCR / 去重 / 版面还原"]
         DP --> CK["切块 Chunking<br/>500–800 token<br/>重叠 10%–15%"]
         CK --> TR["Transform 层（逐块处理）<br/>ChunkRefiner 清洗<br/>MetadataEnricher 标题/摘要/标签<br/>ImageCaptioner 图片→文字描述"]
@@ -278,7 +211,6 @@ flowchart TB
     end
 
     subgraph ROUTER["🧭 意图路由与改写层（Agent 编排）"]
-        direction LR
         IQ["用户查询"] --> INT["意图识别<br/>intent_node.py<br/>FAQ / 知识问答 / 追问 / 问候"]
         INT --> RT["意图路由<br/>router.py<br/>选择检索策略或直答"]
         RT -->|"需要检索"| RW["查询改写<br/>改写 / HyDE / 子查询扩展"]
@@ -288,7 +220,6 @@ flowchart TB
     end
 
     subgraph ONLINE["⚡ 在线查询阶段 (Online Serving)"]
-        direction LR
         Q["改写后的查询"] --> S1["步骤1 处理查询<br/>query_processor.py<br/>关键词提取 + 同义词 + 过滤器解析"]
         S1 --> S2D["步骤2a 稠密检索<br/>dense_retriever.py<br/>Embedding → Chroma 向量检索"]
         S1 --> S2S["步骤2b 稀疏检索<br/>sparse_retriever.py<br/>BM25 关键词检索"]
@@ -307,7 +238,6 @@ flowchart TB
     VDB -. "BM25 命中" .-> S2S
 
     subgraph SUPPORT["🔧 贯穿支撑体系"]
-        direction LR
         EV["评估<br/>召回/精度/忠实度/延迟"]
         OB["可观测性<br/>Trace / 耗时 / 坏例"]
         KU["知识更新<br/>增量 / 全量 / 失效"]
@@ -334,8 +264,6 @@ flowchart TB
                             ↓
               找出既语义相关、又包含关键字的 Top 10
 ```
-
-
 
 ```mermaid
 sequenceDiagram
@@ -376,6 +304,65 @@ sequenceDiagram
 ---
 
 ## 五、离线数据摄入-链路时序
+
+```mermaid
+flowchart TB
+    subgraph OFFLINE["🛠 离线索引阶段 (Offline Indexing)"]
+        direction LR
+        DS["数据源<br/>PDF / 网页 / DB"] --> DP["文档解析与清洗<br/>OCR / 去重 / 版面还原"]
+        DP --> CK["切块 Chunking<br/>500–800 token<br/>重叠 10%–15%"]
+        CK --> TR["Transform 层（逐块处理）<br/>ChunkRefiner 清洗<br/>MetadataEnricher 标题/摘要/标签<br/>ImageCaptioner 图片→文字描述"]
+        TR --> EM["向量化 Embedding<br/>DenseEncoder + SparseEncoder<br/>查询/文档须同一模型"]
+        EM --> VDB[("向量库 + 元数据<br/>Chroma / Milvus / Qdrant")]
+    end
+
+    subgraph ROUTER["🧭 意图路由与改写层（Agent 编排）"]
+        direction LR
+        IQ["用户查询"] --> INT["意图识别<br/>intent_node.py<br/>FAQ / 知识问答 / 追问 / 问候"]
+        INT --> RT["意图路由<br/>router.py<br/>选择检索策略或直答"]
+        RT -->|"需要检索"| RW["查询改写<br/>改写 / HyDE / 子查询扩展"]
+        RT -->|"FAQ / 问候 / 直答"| DA["直接回答<br/>不走向量检索"]
+        RT -->|"转人工 / 兜底"| HB["兜底处理"]
+        RW --> Q
+    end
+
+    subgraph ONLINE["⚡ 在线查询阶段 (Online Serving)"]
+        direction LR
+        Q["改写后的查询"] --> S1["步骤1 处理查询<br/>query_processor.py<br/>关键词提取 + 同义词 + 过滤器解析"]
+        S1 --> S2D["步骤2a 稠密检索<br/>dense_retriever.py<br/>Embedding → Chroma 向量检索"]
+        S1 --> S2S["步骤2b 稀疏检索<br/>sparse_retriever.py<br/>BM25 关键词检索"]
+        S2D --> S3["步骤3 降级处理<br/>某路失败就用另一路"]
+        S2S --> S3
+        S3 --> S4["步骤4 融合<br/>fusion.py<br/>RRF 倒数排名融合"]
+        S4 --> CR["粗排 Coarse Rank（可选）<br/>轻量模型快速筛选<br/>Top-100 → 30"]
+        CR --> RR["重排序 Rerank<br/>Cross-Encoder 精排<br/>Query-Chunk 深度交叉打分"]
+        RR --> S5["步骤5 元数据过滤<br/>metadata filter"]
+        S5 --> S6["步骤6 Top-K 截断<br/>取 Top 3–8"]
+        S6 --> PB["Prompt 组装"]
+        PB --> LLM["LLM 生成<br/>带 citations"]
+    end
+
+    VDB -. "向量检索命中" .-> S2D
+    VDB -. "BM25 命中" .-> S2S
+
+    subgraph SUPPORT["🔧 贯穿支撑体系"]
+        direction LR
+        EV["评估<br/>召回/精度/忠实度/延迟"]
+        OB["可观测性<br/>Trace / 耗时 / 坏例"]
+        KU["知识更新<br/>增量 / 全量 / 失效"]
+    end
+
+    ONLINE -.-> SUPPORT
+    OFFLINE -.-> SUPPORT
+
+    style OFFLINE fill:#e8f4fd,stroke:#3b82f6
+    style ONLINE fill:#fef3e2,stroke:#f59e0b
+    style SUPPORT fill:#f0fdf4,stroke:#22c55e
+    style TR fill:#fff7ed,stroke:#f97316,stroke-dasharray: 5 3
+    style ROUTER fill:#f5f3ff,stroke:#8b5cf6
+    style CR fill:#f1f5f9,stroke:#94a3b8,stroke-dasharray: 5 3
+    style RR fill:#fff7ed,stroke:#f97316
+```
 
 ```mermaid
 sequenceDiagram
@@ -543,12 +530,6 @@ image_index (
 ### 加载
 
 核心:   1.转换为带图片占位符的标准 Markdown 格式, 2.保存解析出来的图片到指定的本地目录
-
-```
-
-```
-
-
 
 ### 切块
 
@@ -1554,75 +1535,6 @@ $ pytest tests/integration/test_mcp_server.py -q
 - Setup Skill 原文：`.github/skills/setup/SKILL.md`（297 行）
 - Skill 编写规范：`.claude/skills/skill-creator/SKILL.md`（第 116–121 行）
 
-
-
-![image-20261119205344465](README%E5%88%86%E6%9E%90%E4%B8%AD.assets/image-20261119205344465.png)
-
-```
-
-● 先说结论
-     
-  这个项目只有一套 RAG 核心（src/）+ 同一份持久化数据（data/db/chroma），外面挂了几种互不依赖的入口。它们不需要全部启动，你想使用哪个入口，就单独启动对应的那个入口：
-     
-  ┌───────────┬──────────────────────────────────────────────────────────────┬──────────────────────────────────────┐
-  │   入口    │                           启动方式                           │           是否需要常驻运行           │
-  ├───────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────┤
-  │ MCP stdio │ 不用手动启动，MCP 客户端会把它作为子进程拉起                 │ 否（每次会话启动一个进程）           │
-  ├───────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────┤
-  │ MCP HTTP  │ python -m src.mcp_server.server --transport http --port 8000 │ 是（监听 http://127.0.0.1:8000/mcp） │
-  ├───────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────┤
-  │ Dashboard │ python scripts/start_dashboard.py                            │ 是（监听 localhost:8501）            │
-  ├───────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────┤
-  │ CLI 脚本  │ scripts/ingest.py / query.py / evaluate.py                   │ 否（执行完即退出）                   │
-  └───────────┴──────────────────────────────────────────────────────────────┴──────────────────────────────────────┘
-
-  具体命令（Windows，项目根目录下）
-
-  # 1) 摄取文档（一次性，必须先做，否则检索是空的）
-  .venv/Scripts/python.exe scripts/ingest.py --path <pdf或目录> --collection default
-
-  # 2) 命令行查询（一次性）
-  .venv/Scripts/python.exe scripts/query.py -q "你的问题" --collection default --verbose
-
-  # 3) Dashboard
-  .venv/Scripts/python.exe scripts/start_dashboard.py            # → http://localhost:8501
-  .venv/Scripts/python.exe scripts/start_dashboard.py --port 8502
-
-  # 4) MCP Server —— stdio（给客户端用，一般不用手敲）
-  .venv/Scripts/python.exe -m src.mcp_server.server
-  # 4b) MCP Server —— HTTP 常驻
-  .venv/Scripts/python.exe -m src.mcp_server.server --transport http --port 8000
-
-  main.py 只是加载配置后转给 src.mcp_server.server，两者等价（main.py:31-44）。参数定义在 src/mcp_server/server.py:165-211。
-
-  关于 MCP 模式：你现在这个会话里已经在运行了
-
-  .mcp.json 已把 modular-rag 配成 stdio server（用 .venv 的 python），.claude/settings.local.json 里 enabledMcpjsonServers 也启用了它。所以 Claude Code 启动时自己拉起了它；我的工具列表里已经有
-  mcp__modular-rag__query_knowledge_hub 等三个工具。不需要你再单独开一个终端。
-
-  只有在你需要让别的程序（远程、容器、自己写的客户端）通过 HTTP 访问时，才要手动跑 --transport http 常驻。
-
-  两个需要注意的地方
-
-  1. 必须先摄取数据。data/db/chroma 里目前是空的，没有文档就没有任何东西可检索。
-  2. config/settings.yaml 里有占位符 Key：llm.api_key 已填好（DeepSeek 中转），但 embedding.api_key 还是 YOUR_OPENAI_API_KEY（第 41 行）、vision_llm.api_key 是 YOUR_RELAY_KEY（第 60 行），环境变量里也没有设。摄取和向量检索都依赖
-     embedding，不填会 401。填真实 Key，或者设 OPENAI_API_KEY 环境变量即可（src/libs/embedding/openai_embedding.py:68-77）。
-
-  我刚做的验证
-
-  - load_settings() 通过（deepseek / openai / chroma）
-  - --transport http 启动成功，Uvicorn 监听正常
-  - scripts/start_dashboard.py 启动成功，可访问
-  - 依赖齐全（uvicorn / mcp / streamlit 均在 .venv 内）
-
-  另外提一句：MCP 和 Dashboard 都在读写同一个 Chroma 持久化目录，别在 Dashboard 摄取大文件的同时跑 CLI 摄取，SQLite 会有锁竞争。
-
-✻ Cogitated for 2m 46s · done 20:41
-
-```
-
-
-
 ## 基于 **Streamlit** 的可视化管理面板
 
 ```
@@ -1637,8 +1549,6 @@ Starting Dashboard: C:\Users\jindao\Documents\GitHub\MODULAR-RAG-MCP-SERVER\.ven
 
 ```
 
-
-
 ```
 模块 (Module)：streamlit
 脚本形参 (Parameters)：填 run src/observability/dashboard/app.py --server.port 8601
@@ -1647,15 +1557,9 @@ Starting Dashboard: C:\Users\jindao\Documents\GitHub\MODULAR-RAG-MCP-SERVER\.ven
 
 <img src="README%E5%88%86%E6%9E%90%E4%B8%AD.assets/image-20261119212321933.png" alt="image-20261119212321933" style="zoom:150%;" />
 
-
-
-- 
-
 # 开发环境
 
 使用uv D:\Github\1\MODULAR-RAG-MCP-SERVER\uv.md
-
-- 
 
 # 模型选择
 
@@ -1848,8 +1752,6 @@ conn.execute("""
 """)
 ```
 
-
-
 # 向量数据库
 
 ## chroma 
@@ -1889,11 +1791,3 @@ WHERE collection = ? AND source_path = ?   -- where=where_clause
 ORDER BY embedding <=> :q
 LIMIT 10;                                  -- n_results
 ```
-
-
-
-
-
-
-
-## **pgvector** 补充

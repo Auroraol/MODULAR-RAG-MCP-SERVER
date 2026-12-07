@@ -337,6 +337,10 @@ flowchart TB
 - 工具层在启用重排序时用 `top_k × 2` 做初始召回，给精排留余量
 - 打点 stage `rerank`：provider、输入/输出条数、chunk 快照
 
+
+
+
+
 ---
 
 ## 配置（`config/settings.yaml`）

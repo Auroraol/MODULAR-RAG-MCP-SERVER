@@ -51,12 +51,19 @@ class BaseReranker:
 
 ### CrossEncoderReranker
 
-- 构造时懒加载 `sentence-transformers` 的 `CrossEncoder`，模型名来自 `rerank.model`
+- 模型不写死，来自 `rerank.model`；项目默认 `cross-encoder/ms-marco-MiniLM-L-6-v2`
+  （MS MARCO passage 排序数据集上训练的 6 层 MiniLM，约 22M 参数，HuggingFace 模型名，首次使用会下载）
+- 构造时懒加载 `sentence-transformers` 的 `CrossEncoder`
   （`pip install sentence-transformers`，不在默认依赖里）
 - `rerank()`：把所有候选拼成 `(query, passage)` 对，一次 `model.predict(pairs)` 批量打分
 - 排序后返回前 `kwargs["top_k"]` 个（不传则全部）；Core 层实际不传，靠外层截断
 - 任何异常包成 `CrossEncoderRerankError`
 - 支持注入 `model=` 做单测，不下载模型
+
+ cross-encoder/ms-marco-MiniLM-L-6-v2 是 HuggingFace 上的一个预训练权重，不是一个要单独起的服务。sentence_transformers.CrossEncoder(model_name) 的工作方式是：
+  1. 首次调用时按模型名自动从 HuggingFace 下载权重（约 90 MB，fp32 / 2270 万参数）
+  2. 缓存到本地（默认 ~/.cache/huggingface/hub，Windows 上通常在 C:\Users\<你>\.cache\huggingface\hub）
+  3. 之后直接进程内加载，用 PyTorch 在 CPU 或 GPU 上跑前向推理
 
 ### LLMReranker
 
@@ -73,6 +80,61 @@ class BaseReranker:
 - 只有 1 个候选时直接返回，不调 LLM
 - 所有候选拼进**一个** prompt，候选多时注意上下文长度和费用
 - 任何调用/解析失败抛 `LLMRerankError`
+
+## Cross-Encoder 与 LLM 精排对比
+
++ **Reranker**：/riːˈræŋkər/ 排序
+
+- **Cross**：/krɔːs/   交叉
+- **Encoder**：/ɪnˈkoʊdər/   编码器
+
+两者是同一接口（`BaseReranker.rerank`）的两种 provider，区别只在「相关性分数怎么算」。
+
+### 本质差异
+
+- **Cross-Encoder**：判别式排序模型（如 ms-marco-MiniLM）。把 `[query, passage]` 拼成一条序列一次 forward，输出**连续 logit**。分数是训练时隐式学出来的，不可解释，但同一次调用内候选之间可比。
+- **LLM Reranker**：把全部候选塞进一个 prompt，让 LLM 按提示词给出 **0~3 离散等级** 和 `reasoning`。分数显式、可读，是自然语言层面的语义判断。
+
+### 对比表
+
+| 维度 | `cross_encoder` | `llm` |
+|---|---|---|
+| 打分类别 | 判别式模型打分 | 生成式模型按提示词评级 |
+| 调用粒度 | 每个 `(query, passage)` 对一次 forward，batch 并行 | 整个候选列表**一次** chat 调用 |
+| 分数 | 连续 logit（无界，通常 -10~10） | 0 / 1 / 2 / 3 离散等级 |
+| 单次开销 | 几十 ms 量级（小模型 CPU 可跑） | 秒级，prompt 可达数千 token |
+| 成本 | 本地推理，零边际成本 | 按 token 计费，受 rate limit 影响 |
+| 延迟 | 稳定、可预测 | 波动大 |
+| 精度 | 强于 bi-encoder，弱于大模型 | 通常最强：能处理否定、多跳、复杂语义 |
+| 可解释性 | 无 | 有 `reasoning` |
+| 确定性 | 确定（同一输入同一分数） | 非确定，同一输入可能不同输出 |
+| 依赖 | `sentence-transformers` + 模型文件 | LLM provider 凭据 + `config/prompts/rerank.txt` |
+| 候选数量 | 无上限（逐对打分） | 受上下文长度限制 |
+| 离线可用 | 是（模型先下载） | 取决于 LLM 是否本地部署 |
+
+### 分数语义不可混用
+
+- Cross-Encoder 的 `rerank_score` 是任意实数，排序信息量高。
+- LLM 的 `rerank_score` 只有 4 个取值，**大量并列**。并列项靠 Python 稳定排序保持 RRF 原顺序，所以 LLM 实际更像「粗分级 + 保持原序」，而非精细排序。
+- 两种 provider 的 `rerank_score` 彼此不可比，只能在本 provider 内排序，切换 provider 不要直接沿用旧的阈值。
+
+### 失败模式差异
+
+| 场景 | `cross_encoder` | `llm` |
+|---|---|---|
+| 模型/服务不可用 | 构造期抛 `ImportError` / `RuntimeError`，Core 回退 `NoneReranker` | 调用期抛 `LLMRerankError`，Core 按 `fallback_on_error` 回退原顺序 |
+| 输出格式异常 | 不适用 | 非 JSON / 非数组 / 缺字段 / 非数值分数 → `LLMRerankError`；markdown 代码块会被剥掉 |
+| 候选丢失 | 不会：分数与候选一一对应 | **LLM 未返回或返回未知 `passage_id` 的候选被静默丢弃**，不补齐 |
+| 单候选 | 正常打分 | 直接返回，不调 LLM |
+| 超时 | 未实现（`timeout` 只存不用） | 未实现（靠 LLM 客户端自身的超时） |
+| 超长输入 | 无（逐对） | prompt 可能超上下文，需在调用方限制候选数 |
+
+### 选型建议
+
+- **延迟敏感 / 候选多 / 无 GPU / 离线部署** → `cross_encoder`。配置里预置的 `cross-encoder/ms-marco-MiniLM-L-6-v2` 即此场景默认。
+  中文为主的知识库可换 `BAAI/bge-reranker-base`、`BAAI/bge-reranker-v2-m3` 或 `jina-reranker-v2-base-multilingual`。
+- **候选少（建议 ≤10）/ 需要最强语义判断 / 需要可解释理由 / 能接受秒级延迟与费用** → `llm`。
+- 生产常见组合是「cross-encoder 粗排到 10 → LLM 终排」，但当前 `RerankerFactory` 只支持单一 provider，**没有级联配置**，需要自行在上层实现。
 
 ## 工厂
 
@@ -133,6 +195,7 @@ provider 抛 XRerankError
 - `CrossEncoderReranker._log_trace` 只是 debug 日志占位，provider 层不写 trace
 - LLM 精排一次请求塞进全部候选，候选多时可能超上下文；未返回的候选会被静默丢弃
 - 不同 provider 的 `rerank_score` 不可比（logit vs 0~3），只用于本 provider 内排序
+- `CrossEncoderReranker` 的模块 docstring 声称「支持基于 API 的端点」，但实现只有本地 `sentence-transformers` 路径，没有 API 分支；实际模型名必须能在本地解析（HuggingFace 名或本地路径）
 
 ## 测试
 
