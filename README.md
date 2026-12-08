@@ -6,8 +6,6 @@
 
 ## 🏗️ 项目概述
 
-### 这个项目是什么
-
 本项目将 RAG 面试中最常见的核心环节——**检索（Hybrid Search + Rerank）**、**多模态视觉处理（Image Captioning）**、**RAG 评估（Ragas + Custom）**、**生成（LLM Response）**——以及当下热门的应用协议 **MCP（Model Context Protocol）** 串联为一个完整的、可运行的工程项目。
 
 ### 核心能力一览
